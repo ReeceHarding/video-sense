@@ -35,10 +35,30 @@ def ist_ausgabe(p):
     return p.is_dir() and ((p / "anker.json").exists() or (p / "bericht.md").exists())
 
 
+def geaendert(p):
+    """Juengste Aenderung am Ordner oder an einer Datei darin, ohne Links zu folgen.
+
+    Ueberschriebene Dateien aendern die Ordnerzeit nicht. Was sich nicht lesen laesst, gilt als gerade geaendert.
+    """
+    zeiten = [p.stat().st_mtime]
+
+    def fehlgeschlagen(fehler):
+        if not isinstance(fehler, FileNotFoundError):  # inzwischen geloescht zaehlt nicht
+            zeiten.append(time.time())
+
+    for ordner, _, dateien in os.walk(p, onerror=fehlgeschlagen):
+        for name in dateien:
+            try:
+                zeiten.append(os.lstat(os.path.join(ordner, name)).st_mtime)
+            except OSError as fehler:
+                fehlgeschlagen(fehler)
+    return max(zeiten)
+
+
 def ausgaben():
     if not WURZEL.exists():
         return []
-    return sorted((p for p in WURZEL.iterdir() if ist_ausgabe(p)), key=lambda p: p.stat().st_mtime)
+    return sorted((p for p in WURZEL.iterdir() if ist_ausgabe(p)), key=geaendert)
 
 
 def mb(b):
@@ -89,14 +109,14 @@ def main():
         for p in liste:
             g = groesse(p)
             gesamt += g
-            print(f"{mb(g):>10}  {int((jetzt - p.stat().st_mtime) / 86400):>4} Tage  {p}")
+            print(f"{mb(g):>10}  {int((jetzt - geaendert(p)) / 86400):>4} Tage  {p}")
         print(f"{mb(gesamt):>10}  gesamt in {len(liste)} Ordnern")
         return
     nur_bilder = "--nur-bilder" in a
     a = [x for x in a if x != "--nur-bilder"]
     if a[0] == "--aelter-als":
         grenze = time.time() - float(a[1]) * 86400
-        ziele = [p for p in ausgaben() if p.stat().st_mtime < grenze]
+        ziele = [p for p in ausgaben() if geaendert(p) < grenze]
     else:
         ziele = a
     frei = sum(loesche(p, nur_bilder) for p in ziele)

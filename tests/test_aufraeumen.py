@@ -1,9 +1,14 @@
 """aufraeumen.py: loescht nur, was Video Sense selbst geschrieben hat.  Aufruf: python tests/test_aufraeumen.py"""
+import contextlib
+import io
+import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import aufraeumen
 from aufraeumen import loesche
 
 ERZEUGT = ["anker.json", "bericht.md", "strom.json", "zeitachse.png", "gesamtbild.png", "zeitscheibe.png",
@@ -21,6 +26,30 @@ def ordner(basis, name, dateien):
 
 def rest(p):
     return sorted(f.relative_to(p).as_posix() for f in p.rglob("*") if f.is_file())
+
+
+def altern(p, tage=30):
+    damals = time.time() - tage * 86400
+    for f in [*p.rglob("*"), p]:
+        os.utime(f, (damals, damals))
+
+
+def aufruf(*argumente):
+    sys.argv = ["aufraeumen.py", *argumente]
+    ausgabe = io.StringIO()
+    with contextlib.redirect_stdout(ausgabe):
+        aufraeumen.main()
+    return ausgabe.getvalue()
+
+
+def verlinke(ziel, link):
+    try:
+        link.symlink_to(ziel, target_is_directory=ziel.is_dir())
+    except OSError:  # Windows ohne Recht fuer Links
+        return
+    if os.utime in os.supports_follow_symlinks:
+        damals = time.time() - 30 * 86400
+        os.utime(link, (damals, damals), follow_symlinks=False)
 
 
 with tempfile.TemporaryDirectory() as t:
@@ -44,5 +73,41 @@ with tempfile.TemporaryDirectory() as t:
     p = ordner(t, "fremd", ["notiz.txt"])
     loesche(p)
     assert rest(p) == ["notiz.txt"], "kein Ausgabeordner"
+
+# --aelter-als und die Liste richten sich nach der juengsten Datei, nicht nach dem Ordner selbst.
+with tempfile.TemporaryDirectory() as t:
+    aufraeumen.WURZEL = Path(t) / "ausgabe"
+    neu_vermessen = ordner(aufraeumen.WURZEL, "neu_vermessen", ERZEUGT)
+    unterordner = ordner(aufraeumen.WURZEL, "unterordner", ERZEUGT)
+    alt = ordner(aufraeumen.WURZEL, "alt", ERZEUGT)
+    fremd = ordner(t, "fremd", ["heute.txt"])
+    verlinke(fremd, alt / "link_ordner")
+    verlinke(fremd / "heute.txt", alt / "link_datei")
+    for p in (neu_vermessen, unterordner, alt):
+        altern(p)
+    (neu_vermessen / "bericht.md").write_text("neu", encoding="utf-8")  # ueberschreiben laesst die Ordnerzeit alt
+    (unterordner / "bewegungsbilder/a/versteckt_karte.png").write_text("neu", encoding="utf-8")
+
+    tage = {Path(z.split()[-1]).name: int(z.split()[-3]) for z in aufruf().splitlines()[:-1]}
+    assert tage == {"neu_vermessen": 0, "unterordner": 0, "alt": 30}, tage
+
+    aufruf("--aelter-als", "7")
+    assert neu_vermessen.exists(), "heute neu vermessen"
+    assert unterordner.exists(), "heute in einem Unterordner geschrieben"
+    assert not (alt / "anker.json").exists(), "alles alt: wird geloescht"
+    assert (fremd / "heute.txt").exists(), "Links wird nicht gefolgt"
+
+# Was sich nicht lesen laesst, koennte neu sein: dann wird nicht geloescht. (Nicht unter Windows oder als root.)
+if hasattr(os, "geteuid") and os.geteuid() != 0:
+    with tempfile.TemporaryDirectory() as t:
+        aufraeumen.WURZEL = Path(t)
+        p = ordner(t, "gesperrt", ERZEUGT + ["privat/heute.txt"])
+        altern(p)
+        (p / "privat").chmod(0)
+        try:
+            aufruf("--aelter-als", "7")
+            assert (p / "anker.json").exists(), "nicht lesbarer Unterordner"
+        finally:
+            (p / "privat").chmod(0o700)
 
 print("aufraeumen: alles in Ordnung")
