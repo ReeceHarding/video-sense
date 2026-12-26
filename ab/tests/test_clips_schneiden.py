@@ -161,8 +161,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len({c["id"] for c in check_output(out, {"video.mp4"})}) == 3
     before = (out / "clips.json").read_bytes()
     shutil.copytree(two, tmp / "moved")
-    for again in (one, two, three, tmp / "moved", os.path.relpath(one / "video.mp4")):
+    for again in (one, two, three, tmp / "moved"):
         assert "Fertig: 0 neue Clips" in run(again, out), again
+    here = os.getcwd()
+    os.chdir(tmp)  # Windows has no relative path from one drive to another.
+    try:
+        assert "Fertig: 0 neue Clips" in run(Path("one") / "video.mp4", out)
+    finally:
+        os.chdir(here)
     assert (out / "clips.json").read_bytes() == before
     print("Equal file names give separate clips; a rerun or a moved folder adds nothing.")
 
