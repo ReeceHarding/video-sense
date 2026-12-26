@@ -76,10 +76,38 @@ def starts_waehlen(dauer, schnitte, laenge, maximal):
     return sorted(gewaehlt)
 
 
-def clip_id(quelle, start):
+def inhalt_von(video):
+    """Pruefsumme des Dateiinhalts: trennt gleich benannte Videos, auch nach einem Umzug."""
+    summe = hashlib.sha1()
+    with open(video, "rb") as datei:
+        for block in iter(lambda: datei.read(1 << 20), b""):
+            summe.update(block)
+    return summe.hexdigest()
+
+
+def clip_id(quelle, start, kennung=None):
     stamm = re.sub(r"[^a-z0-9]+", "-", Path(quelle).stem.lower()).strip("-")[:28]
-    kurz = hashlib.sha1(str(quelle).encode("utf-8")).hexdigest()[:4]
+    kurz = kennung or hashlib.sha1(str(quelle).encode("utf-8")).hexdigest()[:4]
     return f"{stamm}-{kurz}-{int(round(start * 10)):04d}"
+
+
+def kennung_waehlen(liste, name, inhalt):
+    """None: Die IDs kommen wie bisher aus dem Dateinamen. Sonst gehoert der Name schon
+    einem anderen Video, und dieses bekommt IDs aus seinem Inhalt.
+
+    Alte Eintraege ohne "inhalt" werden dem ersten Video mit diesem Namen zugeordnet.
+    """
+    namens_ids = [c for c in liste if c["quelle"] == name and c["id"] == clip_id(name, c["start"])]
+    ohne_inhalt = [c for c in namens_ids if "inhalt" not in c]
+    if ohne_inhalt:
+        print(f"Hinweis: {name}: vorhandene Clips werden diesem Video zugeordnet. "
+              "Ist es ein anderes Video mit gleichem Namen, bitte umbenennen und erneut starten.")
+        for c in ohne_inhalt:
+            c["inhalt"] = inhalt
+    if not namens_ids or any(c["inhalt"] == inhalt for c in namens_ids):
+        return None
+    print(f"Hinweis: {name}: gleicher Dateiname wie ein anderes Video, die Clips bekommen eigene IDs.")
+    return inhalt[:10]
 
 
 def clip_schneiden(video, start, laenge, ziel):
@@ -161,9 +189,11 @@ def main():
         schnitte = schnitte_finden(video, d)
         starts = starts_waehlen(d, schnitte, laenge, a.pro_video)
         print(f"{video.name}: {d:.1f} s, {len(schnitte)} Schnitte, {len(starts)} Clips")
+        inhalt = inhalt_von(video)
+        kennung = kennung_waehlen(liste, video.name, inhalt)
         for s in starts:
             ende = min(d, s + laenge)
-            cid = clip_id(video.name, s)
+            cid = clip_id(video.name, s, kennung)
             ziel = CLIPS / f"{cid}.mp4"
             if cid in vorhanden and ziel.exists():
                 continue
@@ -173,7 +203,8 @@ def main():
                 print(f"Uebersprungen {video.name}: ffmpeg konnte den Clip ab {s:.1f} s nicht schneiden")
                 break
             liste = [c for c in liste if c["id"] != cid]
-            liste.append({"id": cid, "quelle": video.name, "start": round(s, 2), "ende": round(ende, 2)})
+            liste.append({"id": cid, "quelle": video.name, "start": round(s, 2), "ende": round(ende, 2),
+                          "inhalt": inhalt})
             vorhanden.add(cid)
             neu += 1
             liste_speichern(liste)  # nach jedem Clip, damit ein Abbruch nichts Fertiges verliert

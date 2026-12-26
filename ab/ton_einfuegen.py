@@ -4,12 +4,18 @@ Fuer jeden Clip aus clips.json, dessen Quelle unter quellen/fremd/ liegt und ein
 entsteht clips_ton/<id>.mp4: Videospur unveraendert aus clips/<id>.mp4, Ton aus start..ende (AAC,
 je 0,08 s Ein- und Ausblendung). Vorhandene Dateien werden uebersprungen; clips/ bleibt unberuehrt.
 
+Traegt die Datei in quellen/fremd/ nur denselben Namen wie das Quellvideo eines Clips (anderer Inhalt),
+bleibt der Clip stumm und es gibt eine Warnung.
+
 Start:  python ab/ton_einfuegen.py
 """
+import functools
 import json
 import subprocess
 import sys
 from pathlib import Path
+
+from clips_schneiden import inhalt_von
 
 AB = Path(__file__).resolve().parent
 BLENDE = 0.08
@@ -35,12 +41,18 @@ def main():
     ziel = AB / "clips_ton"
     ziel.mkdir(exist_ok=True)
     neu = da = ohne = fehler = 0
+    inhalt = functools.cache(inhalt_von)
     for c in clips:
         quelle = AB / "quellen" / "fremd" / c["quelle"]
         clip = AB / "clips" / f"{c['id']}.mp4"
         aus = ziel / f"{c['id']}.mp4"
         if aus.exists():
             da += 1
+            continue
+        if quelle.is_file() and c.get("inhalt") not in (None, inhalt(quelle)):
+            print(f"Warnung bei {c['id']}: quellen/fremd/{c['quelle']} ist ein anderes Video mit gleichem Namen, "
+                  "der Clip bleibt stumm.")
+            ohne += 1
             continue
         if not quelle.is_file() or not clip.is_file() or not hat_ton(quelle):
             ohne += 1

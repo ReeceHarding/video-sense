@@ -5,6 +5,8 @@ Usage: python ab/tests/test_clips_schneiden.py
 import contextlib
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import clips_schneiden
+import ton_einfuegen
 
 PICTURE = ["-f", "lavfi", "-i", "testsrc=s=160x120:r=10:d=8", "-pix_fmt", "yuv420p"]
 SOUND_ONLY = ["-f", "lavfi", "-i", "sine=d=8", "-c:a", "aac"]
@@ -22,15 +25,19 @@ def make(path, args):
     subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(path)], check=True)
 
 
-def run(folder, out):
-    """Runs main() on a folder, with all output below out. Returns what it printed."""
+def run(folder, out, *more):
+    """Runs main() on folders or files, with all output below out. Returns what it printed."""
     text = io.StringIO()
     with mock.patch.object(clips_schneiden, "CLIPS", out / "clips"), \
             mock.patch.object(clips_schneiden, "JSON_DATEI", out / "clips.json"), \
-            mock.patch.object(sys, "argv", ["clips_schneiden.py", str(folder)]), \
+            mock.patch.object(sys, "argv", ["clips_schneiden.py", str(folder), *map(str, more)]), \
             contextlib.redirect_stdout(text):
         clips_schneiden.main()
     return text.getvalue()
+
+
+def listed(out):
+    return json.loads((out / "clips.json").read_text(encoding="utf-8"))
 
 
 def check_output(out, sources):
@@ -135,5 +142,58 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "Download fehlgeschlagen: https://example.com/broken" in fehler.getvalue(), fehler.getvalue()
     assert "yt-dlp nicht gefunden" in fehler.getvalue(), fehler.getvalue()
     print("A link adds only its own video; a failed or missing download is skipped.")
+
+# Different videos that share a file name (one/video.mp4, two/video.mp4, ...).
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    for name, source in (("one", "testsrc"), ("two", "testsrc2"), ("three", "smptebars")):
+        (tmp / name).mkdir()
+        make(tmp / name / "video.mp4", ["-f", "lavfi", "-i", f"{source}=s=160x120:r=10:d=3", "-pix_fmt", "yuv420p"])
+    one, two, three = tmp / "one", tmp / "two", tmp / "three"
+    old_id = clips_schneiden.clip_id("video.mp4", 0.0)
+
+    out = tmp / "apart"
+    out.mkdir()
+    run(one, out)
+    assert [c["id"] for c in listed(out)] == [old_id]
+    assert "gleicher Dateiname" in run(two, out)
+    run(three, out)
+    assert len({c["id"] for c in check_output(out, {"video.mp4"})}) == 3
+    before = (out / "clips.json").read_bytes()
+    shutil.copytree(two, tmp / "moved")
+    for again in (one, two, three, tmp / "moved", os.path.relpath(one / "video.mp4")):
+        assert "Fertig: 0 neue Clips" in run(again, out), again
+    assert (out / "clips.json").read_bytes() == before
+    print("Equal file names give separate clips; a rerun or a moved folder adds nothing.")
+
+    out = tmp / "together"
+    out.mkdir()
+    assert "Fertig: 2 neue Clips" in run(one, out, two)
+    assert "Fertig: 0 neue Clips" in run(one, out, two)
+    print("Both folders in one call give both clips.")
+
+    # clips.json written before "inhalt" existed: ids stay, nothing is added.
+    out = tmp / "old-list"
+    out.mkdir()
+    run(one, out)
+    old = [{k: v for k, v in c.items() if k != "inhalt"} for c in listed(out)]
+    (out / "clips.json").write_text(json.dumps(old), encoding="utf-8")
+    printed = run(one, out)
+    assert "Fertig: 0 neue Clips" in printed and "umbenennen" in printed, printed
+    assert [c["id"] for c in listed(out)] == [old_id]
+    assert "Fertig: 1 neue Clips" in run(two, out)
+    print("An old clips.json keeps its ids.")
+
+    # ton_einfuegen.py finds sources by name only: it must not use the sound of another video.
+    (out / "quellen" / "fremd").mkdir(parents=True)
+    shutil.copy(two / "video.mp4", out / "quellen" / "fremd")
+    text = io.StringIO()
+    with mock.patch.object(ton_einfuegen, "AB", out), \
+            mock.patch.object(ton_einfuegen, "hat_ton", lambda path: False), \
+            contextlib.redirect_stdout(text):
+        ton_einfuegen.main()
+    assert text.getvalue().count("anderes Video mit gleichem Namen") == 1, text.getvalue()
+    assert old_id in text.getvalue(), text.getvalue()
+    print("ton_einfuegen.py warns about a source that only has the same name.")
 
 print("All checks passed.")

@@ -13,6 +13,7 @@ python ab/clips_schneiden.py <Video | Ordner | Link>
 - Schneidet aus jedem Video 3-Sekunden-Clips, am liebsten um harte Schnitte herum.
 - Links werden mit yt-dlp nach `ab/quellen/` geladen.
 - Mehrmals aufrufen ist ok: es kommen nur neue Clips dazu.
+- Verschiedene Videos mit gleichem Dateinamen bekommen eigene Clips. Erkannt wird das am Dateiinhalt (`inhalt` in `clips.json`): Auch eine neu exportierte Datei zählt als neues Video. Clips aus älteren Läufen ohne `inhalt` gehören dem ersten Video mit diesem Namen, das danach verarbeitet wird.
 - Ergebnis: `ab/clips/` und `ab/clips.json`.
 
 ## 2. Vektoren berechnen
