@@ -42,14 +42,15 @@ def aufruf(*argumente):
     return ausgabe.getvalue()
 
 
-def verlinke(ziel, link):
-    try:
-        link.symlink_to(ziel, target_is_directory=ziel.is_dir())
-    except OSError:  # Windows ohne Recht fuer Links
+def verlinke(ziel, link, tage=30):
+    """Alter Link auf ein neues Ziel. Die Zeit des Ordners, in dem er liegt, bleibt."""
+    if os.utime not in os.supports_follow_symlinks:  # Windows kann die Zeit eines Links nicht setzen
         return
-    if os.utime in os.supports_follow_symlinks:
-        damals = time.time() - 30 * 86400
-        os.utime(link, (damals, damals), follow_symlinks=False)
+    ordnerzeit = link.parent.stat().st_mtime
+    link.symlink_to(ziel, target_is_directory=ziel.is_dir())
+    damals = time.time() - tage * 86400
+    os.utime(link, (damals, damals), follow_symlinks=False)
+    os.utime(link.parent, (ordnerzeit, ordnerzeit))
 
 
 with tempfile.TemporaryDirectory() as t:
@@ -81,10 +82,10 @@ with tempfile.TemporaryDirectory() as t:
     unterordner = ordner(aufraeumen.WURZEL, "unterordner", ERZEUGT)
     alt = ordner(aufraeumen.WURZEL, "alt", ERZEUGT)
     fremd = ordner(t, "fremd", ["heute.txt"])
-    verlinke(fremd, alt / "link_ordner")
-    verlinke(fremd / "heute.txt", alt / "link_datei")
     for p in (neu_vermessen, unterordner, alt):
         altern(p)
+    verlinke(fremd, alt / "link_ordner")
+    verlinke(fremd / "heute.txt", alt / "link_datei")
     (neu_vermessen / "bericht.md").write_text("neu", encoding="utf-8")  # ueberschreiben laesst die Ordnerzeit alt
     (unterordner / "bewegungsbilder/a/versteckt_karte.png").write_text("neu", encoding="utf-8")
 
