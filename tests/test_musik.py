@@ -237,6 +237,15 @@ def main():
     g_ohne = musik.vergleiche(m_lang, cuts_e, [], 10, 600.0)["grenzen"]
     g_mit = musik.vergleiche(m_lang, cuts_e + [337, 371, 413, 449, 487, 523, 561, 587], [], 10, 600.0)["grenzen"]
     pruefe("(e) Schnitte nach 300 s aendern den Grenzenvergleich nicht", g_ohne == g_mit, "%s vs %s" % (g_ohne, g_mit))
+    # Bewegung nach dem analysierten Ton zaehlt auch nicht mit (#73): erst ruhig, ab 300 s stark, Spitze bei 432 s
+    m_bew = dict(m_lang, energie={"aufloesung_s": 1.0, "lautheit_dbfs": [-20.0] * 299 + [-10.0]},
+                 hoehepunkt={"aussagekraeftig": True, "start": 290.0, "ende": 300.0})
+    ruhig = np.where(np.arange(3000) == 1500, 0.2, 0.1)
+    stark = np.where(np.arange(3000) == 1320, 9.0, 5.0)
+    v_ohne = musik.vergleiche(m_bew, cuts_e, ruhig, 10, 600.0)
+    v_mit = musik.vergleiche(m_bew, cuts_e, np.concatenate([ruhig, stark]), 10, 600.0)
+    pruefe("(e) Bewegung nach 300 s aendert nichts", v_ohne == v_mit,
+           "%s vs %s" % tuple((v["bewegung_lautstaerke"], v["spitze_hoehepunkt"]) for v in (v_ohne, v_mit)))
     m_bericht = dict(m_lang, tempo_bpm=120, pulsklarheit=0.5, zuverlaessig=True, gruende_unzuverlaessig=[],
                      abschnitte=[dict(a, label="a", rolle=None) for a in abschnitte_e],
                      hoehepunkt={"aussagekraeftig": False, "hinweis": "Test"},

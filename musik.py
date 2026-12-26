@@ -214,6 +214,7 @@ def vergleiche(musik, schnitte, energie, hz, dauer, seed=0):
     ab = musik["abschnitte"]
     T = min(float(dauer), float(musik.get("dauer_s") or dauer))
     schnitte = [t for t in schnitte if 0.0 <= t < T]
+    energie = energie[:int(np.ceil(T * hz))]
     res = {"schwellen": schwellen_text(), "abschnitte": [], "grenzen": None, "bewegung_lautstaerke": None,
            "spitze_hoehepunkt": None}
     # --- je Abschnitt
