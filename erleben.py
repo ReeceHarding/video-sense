@@ -148,6 +148,46 @@ def hole_angaben(quelle, ordner):
         print(f"Hinweis: Angaben zum Video (Song, Ersteller) nicht lesbar: {e}", file=sys.stderr)
 
 
+def video_kennung(quelle, video):
+    """Woran quelle.json sein Video erkennt: bei Links die URL, sonst der Dateiinhalt."""
+    if re.match(r"^https?://", quelle):
+        return quelle
+    summe = hashlib.sha1()
+    with open(video, "rb") as datei:
+        for block in iter(lambda: datei.read(1 << 20), b""):
+            summe.update(block)
+    return summe.hexdigest()
+
+
+def _gespeicherte_angaben(datei, kennung, ohne_kennung_gilt):
+    """Inhalt von quelle.json, wenn er zu diesem Video gehoert, sonst {}."""
+    try:
+        alt = json.loads(datei.read_text(encoding="utf-8"))
+        passt = alt["video"] == kennung if "video" in alt else ohne_kennung_gilt
+        return dict(alt) if passt else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def angaben_uebernehmen(ordner, kennung, song, ohne_kennung_gilt):
+    """Ergaenzt ANGABEN aus quelle.json und --song und speichert sie mit der Kennung des Videos.
+
+    Eine quelle.json eines anderen Videos bleibt ungenutzt, bis es eigene Angaben gibt. Darf nie abbrechen.
+    """
+    datei = ordner / "quelle.json"
+    ANGABEN.update(_gespeicherte_angaben(datei, kennung, ohne_kennung_gilt))
+    ANGABEN.update(song)
+    try:
+        if ANGABEN:
+            ANGABEN["video"] = kennung
+            datei.write_text(json.dumps(ANGABEN, ensure_ascii=False, indent=2), encoding="utf-8")
+        elif datei.exists():
+            print(f"Hinweis: {datei} gehoert nicht sicher zu diesem Video und wird nicht verwendet. "
+                  "Song bei Bedarf mit --song angeben.")
+    except OSError as e:
+        print(f"Hinweis: quelle.json nicht gespeichert: {e}", file=sys.stderr)
+
+
 def angaben_zeilen(ordner):
     """Zeilen fuer 'Gemessen': Song und Ersteller, wie von der Plattform angegeben."""
     a = dict(ANGABEN)
@@ -373,7 +413,8 @@ def schreibe_bericht(video, ordner, anker, strom, frage):
          f"- Laenge {v['dauer']:.1f} s, {v['breite']}x{v['hoehe']}, {v['fps']:.0f} Bilder/s, {'mit' if v.get('hat_ton') else 'ohne'} Ton",
          f"- Schnitte: {len(anker.get('schnitte', []))}, Rhythmus **{rh.get('einschaetzung', '?')}**"
          f" (Szene im Mittel {rh.get('median_dauer', '?')} s, kuerzeste {rh.get('kuerzeste', '?')} s, laengste {rh.get('laengste', '?')} s)"]
-    z[6:6] = angaben_zeilen(ordner)
+    # ANGABEN ist schon geprueft; eine quelle.json im Ordner kann zu einem anderen Video gehoeren.
+    z[6:6] = angaben_zeilen(None)
     if ton:
         if ton.get("tempo_bpm"):
             zeile = f"- Musik: etwa {ton['tempo_bpm']} BPM"
@@ -473,20 +514,16 @@ def main():
     if a.ausgabe:
         ordner = Path(a.ausgabe).resolve()
     ordner.mkdir(parents=True, exist_ok=True)
-    if a.song:
-        titel, _, kuenstler = a.song.partition(" - ")
-        ANGABEN.update({"song": titel.strip(), "kuenstler": kuenstler.strip() or None})
-        try:
-            alt_angaben = {}
-            if (ordner / "quelle.json").exists():
-                alt_angaben = json.loads((ordner / "quelle.json").read_text(encoding="utf-8"))
-            alt_angaben.update({"song": ANGABEN["song"], "kuenstler": ANGABEN["kuenstler"]})
-            (ordner / "quelle.json").write_text(json.dumps(alt_angaben, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-
     if not _hat_videospur(video):
         sys.exit(f"Fehler: Video konnte nicht gelesen werden (could not read video file): {video}")
+
+    song = {}
+    if a.song:
+        titel, _, kuenstler = a.song.partition(" - ")
+        song = {"song": titel.strip(), "kuenstler": kuenstler.strip() or None}
+    # Eine alte quelle.json ohne Kennung gilt nur im eigenen Standardordner des Videos.
+    eigener_ordner = not a.ausgabe and (bool(re.match(r"^https?://", a.quelle)) or (ordner / "anker.json").exists())
+    angaben_uebernehmen(ordner, video_kennung(a.quelle, video), song, eigener_ordner)
 
     from anker import analysiere
     print("Messe Schnitte, Bewegung, Farbe und Ton ...")

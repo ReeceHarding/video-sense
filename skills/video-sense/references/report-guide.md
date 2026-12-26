@@ -1,6 +1,6 @@
 # Reading bericht.md and the sound sections
 
-Output folder: `<ROOT>/ausgabe/<name>/` (or `$VIDEO_SENSE_OUT`). Files: `bericht.md`, `zeitachse.png`, `anker.json` (raw numbers), `streifen/`, `uebergaenge/`, `spuren/`, `bewegungsbilder/`, `quelle.json` (platform info for links).
+Output folder: `<ROOT>/ausgabe/<name>/` (or `$VIDEO_SENSE_OUT`). Files: `bericht.md`, `zeitachse.png`, `anker.json` (raw numbers), `streifen/`, `uebergaenge/`, `spuren/`, `bewegungsbilder/`, `quelle.json` (platform info for links and `--song`; used only for the video it was made for).
 
 ## Sections of the report
 

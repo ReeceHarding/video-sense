@@ -1,4 +1,6 @@
-"""Unreadable files and failed downloads end with one clear error line, no traceback."""
+"""Unreadable files and failed downloads end with one clear error line, no traceback.
+quelle.json is only used for the video it was made for."""
+import json
 import os
 import shutil
 import subprocess
@@ -57,6 +59,63 @@ class UnreadableFileTest(unittest.TestCase):
                     self.assertNotIn("Traceback", result.stdout + result.stderr)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stdout + result.stderr)
                     self.assertIn("could not read video file", result.stderr)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg/ffprobe not installed")
+class QuelleJsonTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name, quelle in (("first.mp4", "testsrc"), ("new.mp4", "testsrc2")):
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                 "-i", f"{quelle}=s=160x120:r=10:d=2", "-pix_fmt", "yuv420p", str(self.root / name)],
+                check=True,
+            )
+        self.shared = self.root / "shared"
+
+    def bericht(self, video, *args):
+        env = {**os.environ, "VIDEO_SENSE_OUT": str(self.root / "ausgabe"), "VIDEO_SENSE_NICHT_FRAGEN": "1"}
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "erleben.py"), str(self.root / video), "--nur-anker", "--ohne-sprache",
+             "--ohne-klang", "--ohne-musik", "--ohne-verborgen", *args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        ordner = self.shared if "--ausgabe" in args else self.root / "ausgabe" / Path(video).stem
+        return (ordner / "bericht.md").read_text(encoding="utf-8")
+
+    def alte_angaben(self, ordner):
+        """A quelle.json as older versions wrote it, without the "video" mark."""
+        ordner.mkdir(parents=True, exist_ok=True)
+        (ordner / "quelle.json").write_text(
+            json.dumps({"song": "OLD SONG", "kuenstler": "Other", "ersteller": "Someone"}), encoding="utf-8")
+
+    def test_same_video_keeps_song_and_other_video_gets_nothing(self):
+        aus = ["--ausgabe", str(self.shared)]
+        self.assertIn("OLD SONG", self.bericht("first.mp4", *aus, "--song", "OLD SONG - Other"))
+        self.assertIn("OLD SONG", self.bericht("first.mp4", *aus))
+        shutil.copy(self.root / "first.mp4", self.root / "moved.mp4")
+        self.assertIn("OLD SONG", self.bericht("moved.mp4", *aus))
+        bericht = self.bericht("first.mp4", *aus, "--song", "NEW SONG")
+        self.assertIn("NEW SONG", bericht)
+        self.assertNotIn("OLD SONG", bericht)
+        bericht = self.bericht("new.mp4", *aus)
+        self.assertNotIn("NEW SONG", bericht)
+        self.assertNotIn("Song", bericht)
+        self.assertIn("NEW SONG", self.bericht("first.mp4", *aus))
+
+    def test_old_file_in_a_shared_folder_is_not_used(self):
+        self.alte_angaben(self.shared)
+        bericht = self.bericht("new.mp4", "--ausgabe", str(self.shared))
+        self.assertNotIn("OLD SONG", bericht)
+        self.assertNotIn("Someone", bericht)
+
+    def test_old_file_in_the_videos_own_folder_is_kept(self):
+        self.bericht("first.mp4")
+        self.alte_angaben(self.root / "ausgabe" / "first")
+        self.assertIn("OLD SONG", self.bericht("first.mp4"))
 
 
 if __name__ == "__main__":
